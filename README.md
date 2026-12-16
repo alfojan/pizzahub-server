@@ -4,6 +4,12 @@ PizzaHub Marketplace Backend API: the Express server for the PizzaHub pizza orde
 
 > Local URL: http://localhost:8000 · Health check: `GET /api/health`
 
+## Production links
+
+- **Live API URL:** https://pizzahub-server-qvgk.onrender.com (health check: `GET https://pizzahub-server-qvgk.onrender.com/api/health`)
+- **GitHub Repository:** https://github.com/alfojan/pizzahub-server
+- **Client Live Website:** https://pizzahub-client-gray.vercel.app/
+
 ## Tech stack
 
 From `package.json`:
@@ -30,7 +36,7 @@ Server/
 ├── index.js          # Express bootstrap: CORS, Better Auth handler, router mounts, listen
 ├── auth.js           # Better Auth config (email/password, Google, JWT plugin, role/premium fields)
 ├── db.js             # Single shared MongoClient singleton, cached connect, startup indexes
-├── middleware.js     # verifyToken (session + fresh DB user), requireRole, requirePremium, legacy verifyJwt
+├── middleware.js     # verifyToken (session + fresh DB user), requireRole, requirePremium
 ├── utils.js          # userView, effectiveRole/Premium, pagination, findUserById, categories/statuses
 ├── routes/
 │   ├── users.js      # GET /api/me, PATCH /api/me/profile, GET /api/me/premium
@@ -38,8 +44,7 @@ Server/
 │   ├── products.js   # public listing, vendor CRUD, admin approval endpoints
 │   ├── orders.js     # customer orders + vendor incoming-order management
 │   ├── payments.js   # Stripe Checkout session creation + verify-payment (no webhooks)
-│   ├── admin.js      # stats, all users/vendors/customers, all orders, payment records
-│   └── events.js     # legacy Social Events APIs retained from the original project
+│   └── admin.js      # stats, all users/vendors/customers, all orders, payment records
 ├── .env.example      # required server variables (placeholders only)
 └── package.json
 ```
@@ -139,7 +144,7 @@ All routes actually implemented in `routes/` (auth handler and health check in `
 - `POST /api/stripe/verify-payment` — the frontend sends the Checkout `session_id` after redirect; the server independently retrieves the session from Stripe and verifies ownership, `mode`, `payment_status==="paid"`, exact price ID, quantity 1, one-time price type, and amount/currency before setting `premium:true` on the Better Auth user document and recording the payment. Idempotent: a unique index on `stripeSessionId` prevents duplicate payment records on retries.
 - `GET /api/stripe/payment-status` — vendor’s premium flag + payment history
 
-Current Stripe keys in local configuration are **test-mode keys** (`sk_test_…`); a live deployment requires live keys and a live-mode price ID.
+Local configuration uses **test-mode keys** (`sk_test_…`). For the assignment demo, the deployed application can also use Stripe test-mode keys with a matching test-mode Price ID (`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID`, set only in the host environment). Live-mode keys and a live-mode Price ID are only required when accepting real payments — never commit real keys (or any keys) to the repository.
 
 **Admin** (`routes/admin.js`, all admin-only)
 - `GET /api/admin/stats` — totals: users/vendors/customers/admins, premium vendors, products by status, orders by status, payment count/revenue
@@ -147,16 +152,13 @@ Current Stripe keys in local configuration are **test-mode keys** (`sk_test_…`
 - `GET /api/admin/orders` — all orders (status/search filters, pagination)
 - `GET /api/admin/payments` — Premium payment records incl. premium-active flag (read-only)
 
-**Legacy** (`routes/events.js`, retained from the original project)
-- `/events`, `/events/:id`, `/upcoming-events`, `/home-upcoming-events`, `/my-events/:email`, `/join-event/:id`, `/joined-events/:email` — JWT-verified where they were originally (Bearer token via the Better Auth JWT plugin); not part of the PizzaHub UI navigation.
-
 All API responses use the shape `{ success: boolean, message?: string, ... }`.
 
 ## MongoDB configuration & database isolation
 
 - One shared `MongoClient` singleton (`db.js`) serves both the Better Auth MongoDB adapter and all API routes; `connectDb()` caches a single connection promise and the client is never closed per-request. Startup ensures indexes (unique `payments.stripeSessionId`; product/order lookups; user email; legacy joins).
 - The database name comes from `MONGODB_DB` — **set it explicitly to `pizzahub`** in every environment. (The code default `assignment8` exists only for the legacy project on the same cluster; an unset value would target that other database.)
-- Collections: Better Auth (`user`, `session`, `account`, `verification`, `jwks`) plus `products`, `orders`, `payments`, and the legacy `events`/`joinedEvents`.
+- Collections: Better Auth (`user`, `session`, `account`, `verification`, `jwks`) plus `products`, `orders`, and `payments`.
 - The `user` document additionally stores `photoURL`, `role`, `premium`, `premiumActivatedAt`, `premiumStripeSessionId`, `premiumPaymentIntentId`. Users created before these fields existed are treated as `customer` / non-Premium by the backend’s effective-value helpers.
 
 ## Products, orders & payments — workflow notes
@@ -167,9 +169,10 @@ All API responses use the shape `{ success: boolean, message?: string, ... }`.
 
 ## Production configuration notes
 
-- Run as a **long-lived Node process** (`npm start`); the single-client pooling in `db.js` assumes a persistent server rather than per-request serverless invocations.
-- Set `NODE_ENV=production` (auth cookies become `Secure; SameSite=None`), real `BETTER_AUTH_URL`/`CLIENT_URL` values, and live Stripe keys/price.
-- Google OAuth redirect URI must be `{BETTER_AUTH_URL}/api/auth/callback/google`.
+- This backend is deployed on Render at https://pizzahub-server-qvgk.onrender.com (repository: https://github.com/alfojan/pizzahub-server) as a long-lived Node **Web Service** (`npm start`); the single-client pooling in `db.js` assumes a persistent server rather than per-request serverless invocations.
+- The deployed client is https://pizzahub-client-gray.vercel.app/ — set `CLIENT_URL` to that origin and `BETTER_AUTH_URL` to this service’s production URL in the host environment.
+- Set `NODE_ENV=production` (auth cookies become `Secure; SameSite=None`) and real `BETTER_AUTH_URL`/`CLIENT_URL` values in the host environment. For Stripe, test-mode keys with a matching test-mode Price ID are sufficient for the assignment demo; use live-mode keys and a live-mode Price ID only when accepting real payments, and never commit keys to the repository.
+- Google OAuth redirect URI must be `{BETTER_AUTH_URL}/api/auth/callback/google` — for this deployment: `https://pizzahub-server-qvgk.onrender.com/api/auth/callback/google` (register it in the Google Cloud Console).
 - CORS and Better Auth `trustedOrigins` allow only `CLIENT_URL` (plus `http://localhost:3000` for local dev); deployed origins must be added via `CLIENT_URL`.
 - Health-check the deployment with `GET /api/health`.
 - Create the first admin by manually updating that user’s document in MongoDB: `db.user.updateOne({ email: "you@example.com" }, { $set: { role: "admin" } })` in the `pizzahub` database, then have them refresh/re-login.
